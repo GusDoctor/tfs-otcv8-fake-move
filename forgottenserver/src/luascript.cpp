@@ -11,6 +11,7 @@
 #include "databasemanager.h"
 #include "databasetasks.h"
 #include "depotchest.h"
+#include "easing.h"
 #include "events.h"
 #include "game.h"
 #include "globalevent.h"
@@ -82,6 +83,52 @@ uint32_t lastResultId = 0;
 std::map<uint32_t, DBResult_ptr> tempResults = {};
 
 bool isNumber(lua_State* L, int32_t arg) { return lua_type(L, arg) == LUA_TNUMBER; }
+
+void getFakeMoveOffsetField(lua_State* L, int32_t tableIndex, const char* field, int16_t& value)
+{
+    lua_getfield(L, tableIndex, field);
+    
+    if (lua_isnumber(L, -1)) {
+        auto rawValue = tfs::lua::getNumber<int32_t>(L, -1);
+        value = static_cast<int16_t>(std::clamp<int32_t>(rawValue, INT16_MIN, INT16_MAX));
+    }
+    
+    lua_pop(L, 1);
+}
+
+void getFakeMoveDurationField(lua_State* L, int32_t tableIndex, const char* field, uint16_t& value)
+{
+    lua_getfield(L, tableIndex, field);
+    
+    if (lua_isnumber(L, -1)) {
+        auto rawValue = tfs::lua::getNumber<int64_t>(L, -1);
+        value = static_cast<uint16_t>(std::clamp<int64_t>(rawValue, 0, UINT16_MAX));
+    }
+    
+    lua_pop(L, 1);
+}
+
+void getFakeMoveEasingField(lua_State* L, int32_t tableIndex, const char* field, FakeMoveEasing& value)
+{
+    lua_getfield(L, tableIndex, field);
+    
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        value = Easing::fromString(tfs::lua::getString(L, -1));
+    }
+    
+    lua_pop(L, 1);
+}
+
+void getFakeMoveBooleanField(lua_State* L, int32_t tableIndex, const char* field, bool& value)
+{
+    lua_getfield(L, tableIndex, field);
+    
+    if (lua_isboolean(L, -1)) {
+        value = tfs::lua::getBoolean(L, -1);
+    }
+    
+    lua_pop(L, 1);
+}
 
 void setField(lua_State* L, const char* index, lua_Number value)
 {
@@ -2746,6 +2793,9 @@ void LuaScriptInterface::registerFunctions()
 
 	registerMethod(L, "Creature", "getStorageValue", LuaScriptInterface::luaCreatureGetStorageValue);
 	registerMethod(L, "Creature", "setStorageValue", LuaScriptInterface::luaCreatureSetStorageValue);
+
+	registerMethod(L, "Creature", "fakeMove", LuaScriptInterface::luaCreatureFakeMove);
+	registerMethod(L, "Creature", "cancelFakeMove", LuaScriptInterface::luaCreatureCancelFakeMove);
 
 	// Player
 	registerClass(L, "Player", "Creature", LuaScriptInterface::luaPlayerCreate);
@@ -8941,6 +8991,46 @@ int LuaScriptInterface::luaCreatureSetStorageValue(lua_State* L)
 		creature->setStorageValue(key, value);
 	}
 
+	tfs::lua::pushBoolean(L, true);
+	return 1;
+}
+
+int LuaScriptInterface::luaCreatureFakeMove(lua_State* L)
+{
+	// creature:fakeMove(config)
+	Creature* creature = tfs::lua::getUserdata<Creature>(L, 1);
+	if (!creature || !lua_istable(L, 2)) {
+		lua_pushnil(L);
+		return 1;
+	}
+	
+	FakeMoveSnapshot snapshot;
+	getFakeMoveOffsetField(L,   2, "x", snapshot.x);
+	getFakeMoveOffsetField(L,   2, "y", snapshot.y);
+	getFakeMoveDurationField(L, 2, "startDuration", snapshot.startDuration);
+	getFakeMoveDurationField(L, 2, "holdDuration", snapshot.holdDuration);
+	getFakeMoveDurationField(L, 2, "endDuration", snapshot.endDuration);
+	getFakeMoveEasingField(L,   2, "xStartEquation", snapshot.xStartEasing);
+	getFakeMoveEasingField(L,   2, "yStartEquation", snapshot.yStartEasing);
+	getFakeMoveEasingField(L,   2, "xEndEquation", snapshot.xEndEasing);
+	getFakeMoveEasingField(L,   2, "yEndEquation", snapshot.yEndEasing);
+	getFakeMoveBooleanField(L,  2, "keepOnTop", snapshot.keepOnTop);
+	getFakeMoveBooleanField(L,  2, "denyOverride", snapshot.denyOverride);
+
+	tfs::lua::pushBoolean(L, creature->fakeMove(snapshot));
+	return 1;
+}
+
+int LuaScriptInterface::luaCreatureCancelFakeMove(lua_State* L)
+{
+	// creature:cancelFakeMove()
+	Creature* creature = tfs::lua::getUserdata<Creature>(L, 1);
+	if (!creature) {
+		tfs::lua::pushBoolean(L, false);
+		return 1;
+	}
+
+	creature->cancelFakeMove();
 	tfs::lua::pushBoolean(L, true);
 	return 1;
 }

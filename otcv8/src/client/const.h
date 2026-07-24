@@ -271,6 +271,47 @@ namespace Otc
         NpcIconTradeQuest
     };
 
+    enum FakeMovePhase {
+        Inactive = 0,
+        MovingToPeak,
+        Holding,
+        Returning
+    };
+
+    enum FakeMoveEasing {
+        Linear = 0,
+        InSine,
+        OutSine,
+        InOutSine,
+        InQuad,
+        OutQuad,
+        InOutQuad,
+        InCubic,
+        OutCubic,
+        InOutCubic,
+        InQuart,
+        OutQuart,
+        InOutQuart,
+        InQuint,
+        OutQuint,
+        InOutQuint,
+        InExpo,
+        OutExpo,
+        InOutExpo,
+        InCirc,
+        OutCirc,
+        InOutCirc,
+        InBack,
+        OutBack,
+        InOutBack,
+        InElastic,
+        OutElastic,
+        InOutElastic,
+        InBounce,
+        OutBounce,
+        InOutBounce
+    };
+
     enum PlayerStates {
         IconNone = 0,
         IconPoison = 1,

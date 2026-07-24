@@ -76,6 +76,7 @@ namespace Proto {
         GameServerNewCancelWalk             = 69,
         GameServerPredictiveCancelWalk      = 70,
         GameServerWalkId                    = 71,
+        GameServerFakeMove                  = 73,
 
         GameServerFloorDescription          = 75,
 

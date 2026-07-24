@@ -178,6 +178,7 @@ private:
 	void sendCreatureTurn(const Creature* creature, uint32_t stackpos);
 	void sendCreatureSay(const Creature* creature, SpeakClasses type, const std::string& text,
 	                     const Position* pos = nullptr);
+	void sendFakeMoveState(const Creature* creature);
 
 	void sendCancelWalk();
 	void sendChangeSpeed(const Creature* creature, uint32_t speed);
@@ -289,6 +290,8 @@ private:
 
 	// translate a map area to client-readable format
 	void GetMapDescription(int32_t x, int32_t y, int32_t z, int32_t width, int32_t height, NetworkMessage& msg);
+	void queueFakeMoveState(const Creature* creature);
+	void flushFakeMoveStates();
 
 	void AddCreature(NetworkMessage& msg, const Creature* creature, bool known, uint32_t remove);
 	void AddCreatureIcons(NetworkMessage& msg, const Creature* creature);
@@ -316,6 +319,7 @@ private:
 	friend class Player;
 
 	std::unordered_set<uint32_t> knownCreatureSet;
+	std::vector<const Creature*> pendingFakeMoveStates;
 	Player* player = nullptr;
 
 	uint32_t eventConnect = 0;

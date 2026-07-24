@@ -51,6 +51,54 @@ struct FindPathParams
 	int32_t minTargetDist = -1;
 	int32_t maxTargetDist = -1;
 };
+struct FakeMoveSnapshot
+{
+	int16_t x = 0;
+	int16_t y = 0;
+
+	uint16_t startDuration = 0;
+	uint16_t holdDuration = 0;
+	uint16_t endDuration = 200;
+
+	FakeMoveEasing xStartEasing = FakeMoveEasing::Linear;
+	FakeMoveEasing yStartEasing = FakeMoveEasing::Linear;
+	FakeMoveEasing xEndEasing = FakeMoveEasing::Linear;
+	FakeMoveEasing yEndEasing = FakeMoveEasing::Linear;
+
+	bool keepOnTop = false;
+	bool denyOverride = false;
+};
+struct FakeMovePoint
+{
+	double x = 0;
+	double y = 0;
+};
+
+struct FakeMoveState
+{
+	bool active = false;
+	uint32_t sequenceId = 0;
+
+	FakeMoveSnapshot snapshot;
+
+	FakeMovePhase phase = FakeMovePhase::Inactive;
+	uint64_t phaseStartTime = 0;
+
+	FakeMovePoint startOffset;
+	FakeMovePoint returnStartOffset;
+};
+struct FakeMoveSyncData
+{
+	uint32_t sequenceId = 0;
+	FakeMovePhase phase = FakeMovePhase::Inactive;
+	uint32_t phaseElapsed = 0;
+
+	FakeMovePoint startOffset;
+	FakeMovePoint peakOffset;
+	FakeMovePoint returnStartOffset;
+
+	FakeMoveSnapshot snapshot;
+};
 
 static constexpr int32_t EVENT_CREATURECOUNT = 10;
 static constexpr int32_t EVENT_CREATURE_THINK_INTERVAL = 1000;
@@ -354,6 +402,11 @@ public:
 	virtual std::optional<int32_t> getStorageValue(uint32_t key) const;
 	decltype(auto) getStorageMap() const { return storageMap; }
 
+	bool fakeMove(const FakeMoveSnapshot& snapshot);
+	void cancelFakeMove();
+	bool hasFakeMove();
+	bool getFakeMoveSyncData(FakeMoveSyncData& data) const;
+
 protected:
 	virtual bool useCacheMap() const { return false; }
 
@@ -454,6 +507,11 @@ protected:
 	friend class LuaScriptInterface;
 
 private:
+	FakeMovePoint updateFakeMoveState(uint64_t now) const;
+	void clearFakeMove() const;
+	void sendFakeMoveToSpectators();
+
+	mutable FakeMoveState m_fakeMove;
 	std::map<uint32_t, int32_t> storageMap;
 };
 

@@ -527,6 +527,9 @@ void ProtocolGame::parseMessage(const InputMessagePtr& msg)
             case Proto::GameServerProgressBar:
                 parseProgressBar(msg);
                 break;
+            case Proto::GameServerFakeMove:
+                parseFakeMove(msg);
+                break;
             case Proto::GameServerFeatures:
                 parseFeatures(msg);
                 break;
@@ -3124,6 +3127,69 @@ void ProtocolGame::parseProgressBar(const InputMessagePtr& msg)
         creature->setProgressBar(duration, ltr);
     else
         g_logger.traceError(stdext::format("could not get creature with id %d", id));
+}
+
+void ProtocolGame::parseFakeMove(const InputMessagePtr& msg)
+{
+    FakeMoveSyncData syncData;
+
+    uint32 creatureId = msg->getU32();
+
+    syncData.sequenceId = msg->getU32();
+
+    uint8 phase = msg->getU8();
+    
+    if (phase > Otc::FakeMovePhase::Returning) {
+        stdext::throw_exception(stdext::format("unknown fakemove phase %d", phase));
+        return;
+    }
+
+    syncData.phase = static_cast<Otc::FakeMovePhase>(phase);
+
+    syncData.startOffset.x = static_cast<int16>(msg->getU16());
+    syncData.startOffset.y = static_cast<int16>(msg->getU16());
+    syncData.peakOffset.x  = static_cast<int16>(msg->getU16());
+    syncData.peakOffset.y  = static_cast<int16>(msg->getU16());
+    syncData.returnStartOffset.x = static_cast<int16>(msg->getU16());
+    syncData.returnStartOffset.y = static_cast<int16>(msg->getU16());
+
+    syncData.phaseElapsed = msg->getU32();
+    syncData.snapshot.startDuration = msg->getU16();
+    syncData.snapshot.holdDuration  = msg->getU16();
+    syncData.snapshot.endDuration   = msg->getU16();
+
+    uint8 xStartEasing = msg->getU8();
+    uint8 yStartEasing = msg->getU8();
+    uint8 xEndEasing   = msg->getU8();
+    uint8 yEndEasing   = msg->getU8();
+
+    uint8 keepOnTop = msg->getU8();
+    uint8 denyOverride = msg->getU8();
+
+    if (xStartEasing > Otc::FakeMoveEasing::InOutBounce ||
+        yStartEasing > Otc::FakeMoveEasing::InOutBounce ||
+        xEndEasing > Otc::FakeMoveEasing::InOutBounce ||
+        yEndEasing > Otc::FakeMoveEasing::InOutBounce) {
+        stdext::throw_exception("unknown fake move easing");
+        return;
+    }
+
+    syncData.snapshot.xStartEasing = static_cast<Otc::FakeMoveEasing>(xStartEasing);
+    syncData.snapshot.yStartEasing = static_cast<Otc::FakeMoveEasing>(yStartEasing);
+    syncData.snapshot.xEndEasing   = static_cast<Otc::FakeMoveEasing>(xEndEasing);
+    syncData.snapshot.yEndEasing   = static_cast<Otc::FakeMoveEasing>(yEndEasing);
+
+    syncData.snapshot.keepOnTop = keepOnTop;
+    syncData.snapshot.denyOverride = denyOverride;
+
+    syncData.snapshot.offset = Point(
+        stdext::round(syncData.peakOffset.x),
+        stdext::round(syncData.peakOffset.y)
+    );
+
+    if (const CreaturePtr& creature = g_map.getCreatureById(creatureId)) {
+        creature->syncFakeMove(syncData);
+    }
 }
 
 void ProtocolGame::parseFeatures(const InputMessagePtr& msg)

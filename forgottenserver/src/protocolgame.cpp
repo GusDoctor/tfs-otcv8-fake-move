@@ -836,6 +836,7 @@ void ProtocolGame::GetTileDescription(const Tile* tile, NetworkMessage& msg)
 			uint32_t removedKnown;
 			checkCreatureAsKnown(creature->getID(), known, removedKnown);
 			AddCreature(msg, creature, known, removedKnown);
+			queueFakeMoveState(creature);
 			++count;
 		}
 	}
@@ -2615,6 +2616,7 @@ void ProtocolGame::sendMapDescription(const Position& pos)
 	GetMapDescription(pos.x - Map::maxClientViewportX, pos.y - Map::maxClientViewportY, pos.z,
 	                  (Map::maxClientViewportX * 2) + 2, (Map::maxClientViewportY * 2) + 2, msg);
 	writeToOutputBuffer(msg);
+	flushFakeMoveStates();
 }
 
 void ProtocolGame::sendAddTileItem(const Position& pos, uint32_t stackpos, const Item* item)
@@ -2673,6 +2675,7 @@ void ProtocolGame::sendUpdateTileCreature(const Position& pos, uint32_t stackpos
 	AddCreature(msg, creature, false, removedKnown);
 
 	writeToOutputBuffer(msg);
+	sendFakeMoveState(creature);
 }
 
 void ProtocolGame::sendRemoveTileCreature(const Creature* creature, const Position& pos, uint32_t stackpos)
@@ -2715,6 +2718,7 @@ void ProtocolGame::sendUpdateTile(const Tile* tile, const Position& pos)
 	}
 
 	writeToOutputBuffer(msg);
+	flushFakeMoveStates();
 }
 
 void ProtocolGame::sendUpdateCreatureIcons(const Creature* creature)
@@ -2788,6 +2792,7 @@ void ProtocolGame::sendAddCreature(const Creature* creature, const Position& pos
 			checkCreatureAsKnown(creature->getID(), known, removedKnown);
 			AddCreature(msg, creature, known, removedKnown);
 			writeToOutputBuffer(msg);
+			sendFakeMoveState(creature);
 		}
 
 		if (magicEffect != CONST_ME_NONE) {
@@ -2888,6 +2893,7 @@ void ProtocolGame::sendMoveCreature(const Creature* creature, const Position& ne
 				                  (Map::maxClientViewportY * 2) + 2, msg);
 			}
 			writeToOutputBuffer(msg);
+			flushFakeMoveStates();
 		}
 	} else if (canSee(oldPos) && canSee(creature->getPosition())) {
 		if (teleport || (oldPos.z == 7 && newPos.z >= 8)) {
@@ -3764,4 +3770,69 @@ void ProtocolGame::parseExtendedOpcode(NetworkMessage& msg)
 	g_dispatcher.addTask([=, playerID = player->getID(), buffer = std::string{buffer}]() {
 		g_game.parsePlayerExtendedOpcode(playerID, opcode, buffer);
 	});
+}
+
+void ProtocolGame::queueFakeMoveState(const Creature* creature)
+{
+    auto it = std::find(pendingFakeMoveStates.begin(), pendingFakeMoveStates.end(), creature);
+    if (it == pendingFakeMoveStates.end()) {
+        pendingFakeMoveStates.push_back(creature);
+    }
+}
+
+void ProtocolGame::flushFakeMoveStates()
+{
+    auto creatures = std::exchange(pendingFakeMoveStates, {});
+    
+    for (const Creature* creature : creatures) {
+        sendFakeMoveState(creature);
+    }
+}
+
+void ProtocolGame::sendFakeMoveState(const Creature* creature)
+{
+    if (!canSee(creature)) {
+        return;
+    }
+
+    FakeMoveSyncData data;
+    if (!creature->getFakeMoveSyncData(data)) {
+        return;
+    }
+
+    int16_t startX = std::clamp<long>(std::lround(data.startOffset.x), INT16_MIN, INT16_MAX);
+    int16_t startY = std::clamp<long>(std::lround(data.startOffset.y), INT16_MIN, INT16_MAX);
+    int16_t peakX  = std::clamp<long>(std::lround(data.peakOffset.x),  INT16_MIN, INT16_MAX);
+    int16_t peakY  = std::clamp<long>(std::lround(data.peakOffset.y),  INT16_MIN, INT16_MAX);
+    int16_t returnStartX = std::clamp<long>(std::lround(data.returnStartOffset.x), INT16_MIN, INT16_MAX);
+    int16_t returnStartY = std::clamp<long>(std::lround(data.returnStartOffset.y), INT16_MIN, INT16_MAX);
+
+    NetworkMessage msg;
+    msg.addByte(0x49); 
+	
+    msg.add<uint32_t>(creature->getID());
+    msg.add<uint32_t>(data.sequenceId);
+    msg.addByte(static_cast<uint8_t>(data.phase));
+    
+    msg.add<int16_t>(startX);
+    msg.add<int16_t>(startY);
+    msg.add<int16_t>(peakX);
+    msg.add<int16_t>(peakY);
+    msg.add<int16_t>(returnStartX);
+    msg.add<int16_t>(returnStartY);
+    
+    msg.add<uint32_t>(data.phaseElapsed);
+    msg.add<uint16_t>(data.snapshot.startDuration);
+    msg.add<uint16_t>(data.snapshot.holdDuration);
+    msg.add<uint16_t>(data.snapshot.endDuration);
+    
+    msg.addByte(data.snapshot.xStartEasing);
+    msg.addByte(data.snapshot.yStartEasing);
+    msg.addByte(data.snapshot.xEndEasing);
+    msg.addByte(data.snapshot.yEndEasing);
+
+	msg.addByte(data.snapshot.keepOnTop);
+	msg.addByte(data.snapshot.denyOverride);
+
+    writeToOutputBuffer(msg);
 }

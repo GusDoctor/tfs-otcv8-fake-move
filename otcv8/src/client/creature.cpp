@@ -28,6 +28,7 @@
 #include "item.h"
 #include "game.h"
 #include "effect.h"
+#include "easing.h"
 #include "luavaluecasts_client.h"
 #include "lightview.h"
 #include "healthbars.h"
@@ -76,6 +77,7 @@ Creature::Creature() : Thing()
 
 Creature::~Creature()
 {
+    clearFakeMove();
     g_stats.removeCreature();
 }
 
@@ -103,7 +105,7 @@ void Creature::draw(const Point& dest, bool animate, LightView* lightView)
         animationOffset -= getDisplacement();
 
     size_t drawQueueSize = g_drawQueue->size();
-    m_outfit.draw(dest - jumpOffset + animationOffset, m_walking ? m_walkDirection : m_direction, m_walkAnimationPhase, true, lightView);
+    m_outfit.draw(dest - jumpOffset + animationOffset + getFakeMoveOffset(), m_walking ? m_walkDirection : m_direction, m_walkAnimationPhase, true, lightView);
     if (m_marked) {
         g_drawQueue->setMark(drawQueueSize, updatedMarkedColor());
     }
@@ -371,6 +373,175 @@ void Creature::jump(int height, int duration)
     updateJump();
 }
 
+bool Creature::fakeMove(const FakeMoveSnapshot& snapshot)
+{
+    const ticks_t now = g_clock.millis();
+    const PointF currentOffset = updateFakeMoveState(now);
+
+    if (m_fakeMove.active && m_fakeMove.snapshot.denyOverride)
+        return false;
+
+    m_fakeMove.snapshot = snapshot;
+    m_fakeMove.startOffset = currentOffset;
+    m_fakeMove.returnStartOffset = PointF(snapshot.offset.x, snapshot.offset.y);
+    m_fakeMove.phaseStart = now;
+    m_fakeMove.phase = Otc::FakeMovePhase::MovingToPeak;
+    m_fakeMove.active = true;
+    return true;
+}
+
+void Creature::syncFakeMove(const FakeMoveSyncData& data)
+{
+    if (m_hasFakeMoveSequence && static_cast<int32>(data.sequenceId - m_fakeMoveSequenceId) < 0)
+        return;
+
+    m_fakeMoveSequenceId = data.sequenceId;
+    m_hasFakeMoveSequence = true;
+
+    m_fakeMove.snapshot = data.snapshot;
+    m_fakeMove.snapshot.offset = Point(
+        stdext::round(data.peakOffset.x),
+        stdext::round(data.peakOffset.y)
+    );
+
+    m_fakeMove.startOffset = data.startOffset;
+    m_fakeMove.returnStartOffset = data.returnStartOffset;
+    m_fakeMove.phaseStart = g_clock.millis() - data.phaseElapsed;
+
+    m_fakeMove.phase = data.phase;
+    m_fakeMove.active = data.phase != Otc::FakeMovePhase::Inactive;
+}
+
+void Creature::cancelFakeMove()
+{
+    if (!m_fakeMove.active) {
+        return;
+    }
+
+    const ticks_t now = g_clock.millis();
+    const PointF currentOffset = updateFakeMoveState(now);
+
+    if (currentOffset.isNull() || m_fakeMove.phase == Otc::FakeMovePhase::Returning) {
+        if (currentOffset.isNull()) {
+            clearFakeMove();
+        }
+        return;
+    }
+
+    startFakeMoveReturn(currentOffset, now);
+}
+
+void Creature::startFakeMoveReturn(const PointF& currentOffset, ticks_t now)
+{
+    m_fakeMove.phase = Otc::FakeMovePhase::Returning;
+    m_fakeMove.phaseStart = now;
+    m_fakeMove.returnStartOffset = currentOffset;
+    m_fakeMove.snapshot.keepOnTop = false;
+    
+    if (m_fakeMove.snapshot.endDuration == 0) {
+        m_fakeMove.snapshot.endDuration = 200;
+    }
+}
+
+Point Creature::getFakeMoveOffset()
+{
+    const PointF offset = updateFakeMoveState(g_clock.millis());
+    return Point(stdext::round(offset.x), stdext::round(offset.y));
+}
+
+bool Creature::hasFakeMove()
+{
+    updateFakeMoveState(g_clock.millis());
+    return m_fakeMove.active;
+}
+
+void Creature::clearFakeMove()
+{
+    m_fakeMove = FakeMoveState();
+}
+
+PointF Creature::updateFakeMoveState(ticks_t now)
+{
+    if (!m_fakeMove.active) {
+        return {};
+    }
+
+    while (m_fakeMove.active) {
+        const ticks_t elapsed = std::max<ticks_t>(0, now - m_fakeMove.phaseStart);
+        const FakeMoveSnapshot& snapshot = m_fakeMove.snapshot;
+
+        switch (m_fakeMove.phase) {
+            case Otc::FakeMovePhase::MovingToPeak: {
+                const uint32 duration = snapshot.startDuration;
+                const bool movementFinished = duration == 0 || elapsed >= duration;
+
+                if (movementFinished) {
+                    m_fakeMove.phaseStart += duration;
+                    m_fakeMove.returnStartOffset = PointF(snapshot.offset.x, snapshot.offset.y);
+
+                    const bool shouldHold = snapshot.keepOnTop && snapshot.holdDuration > 0;
+                    m_fakeMove.phase = shouldHold ? Otc::FakeMovePhase::Holding : Otc::FakeMovePhase::Returning;
+                    break;
+                }
+
+                const double progress = elapsed / static_cast<double>(duration);
+
+                const double xProgress = Easing::calculate(snapshot.xStartEasing, progress);
+                const double yProgress = Easing::calculate(snapshot.yStartEasing, progress);
+
+                const double startX = m_fakeMove.startOffset.x;
+                const double startY = m_fakeMove.startOffset.y;
+
+                const double offsetX = startX + (snapshot.offset.x - startX) * xProgress;
+                const double offsetY = startY + (snapshot.offset.y - startY) * yProgress;
+
+                return PointF(offsetX, offsetY);
+            }
+
+            case Otc::FakeMovePhase::Holding: {
+                const uint32 duration = snapshot.holdDuration;
+
+                if (elapsed < duration) {
+                    return PointF(snapshot.offset.x, snapshot.offset.y);
+                }
+
+                m_fakeMove.phaseStart += duration;
+                m_fakeMove.returnStartOffset = PointF(snapshot.offset.x, snapshot.offset.y);
+
+                m_fakeMove.phase = Otc::FakeMovePhase::Returning;
+                break;
+            }
+
+            case Otc::FakeMovePhase::Returning: {
+                const uint32 duration = snapshot.endDuration;
+                const bool movementFinished = duration == 0 || elapsed >= duration;
+
+                if (movementFinished) {
+                    clearFakeMove();
+                    return {};
+                }
+
+                const double progress = elapsed / static_cast<double>(duration);
+
+                const double xProgress = Easing::calculate(snapshot.xEndEasing, progress);
+                const double yProgress = Easing::calculate(snapshot.yEndEasing, progress);
+
+                const double offsetX = m_fakeMove.returnStartOffset.x * (1.0 - xProgress);
+                const double offsetY = m_fakeMove.returnStartOffset.y * (1.0 - yProgress);
+
+                return PointF(offsetX, offsetY);
+            }
+
+            case Otc::FakeMovePhase::Inactive:
+            default:
+                clearFakeMove();
+                return {};
+        }
+    }
+
+    return {};
+}
+
 void Creature::updateJump()
 {
     int t = m_jumpTimer.ticksElapsed();
@@ -436,6 +607,7 @@ void Creature::onAppear()
         // teleport
     } else if (m_oldPosition != m_position) {
         stopWalk();
+        //cancelFakeMove();
         callLuaField("onDisappear");
         callLuaField("onAppear");
     } // else turn
@@ -454,6 +626,7 @@ void Creature::onDisappear()
     m_disappearEvent = g_dispatcher.addEvent([self] {
         self->m_removed = true;
         self->stopWalk();
+        self->clearFakeMove();
 
         self->callLuaField("onDisappear");
 

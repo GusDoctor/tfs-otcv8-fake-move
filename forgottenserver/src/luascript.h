@@ -597,6 +597,9 @@ private:
 	static int luaCreatureGetPathTo(lua_State* L);
 	static int luaCreatureMove(lua_State* L);
 
+	static int luaCreatureFakeMove(lua_State* L);
+	static int luaCreatureCancelFakeMove(lua_State* L);
+
 	static int luaCreatureGetZone(lua_State* L);
 
 	static int luaCreatureHasIcon(lua_State* L);

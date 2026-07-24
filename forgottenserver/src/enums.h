@@ -713,4 +713,48 @@ enum DamageAnalyzerImpactType
 	RECEIVED = 2
 };
 
+enum FakeMovePhase : uint8_t
+{
+	Inactive = 0,
+	MovingToPeak,
+	Holding,
+	Returning,
+};
+
+enum FakeMoveEasing : uint8_t
+{
+	Linear = 0,
+	InSine,
+	OutSine,
+	InOutSine,
+	InQuad,
+	OutQuad,
+	InOutQuad,
+	InCubic,
+	OutCubic,
+	InOutCubic,
+	InQuart,
+	OutQuart,
+	InOutQuart,
+	InQuint,
+	OutQuint,
+	InOutQuint,
+	InExpo,
+	OutExpo,
+	InOutExpo,
+	InCirc,
+	OutCirc,
+	InOutCirc,
+	InBack,
+	OutBack,
+	InOutBack,
+	InElastic,
+	OutElastic,
+	InOutElastic,
+	InBounce,
+	OutBounce,
+	InOutBounce,
+};
+
+
 #endif // FS_ENUMS_H

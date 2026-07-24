@@ -27,6 +27,7 @@
 #include <framework/luaengine/declarations.h>
 #include "game.h"
 #include "outfit.h"
+#include "creature.h"
 
 // outfit
 int push_luavalue(const Outfit& outfit);
@@ -58,5 +59,8 @@ bool luavalue_cast(int index, Light& light);
 // unjustified points
 int push_luavalue(const UnjustifiedPoints& unjustifiedPoints);
 bool luavalue_cast(int index, UnjustifiedPoints& unjustifiedPoints);
+
+// fake move
+bool luavalue_cast(int index, FakeMoveSnapshot& snapshot);
 
 #endif

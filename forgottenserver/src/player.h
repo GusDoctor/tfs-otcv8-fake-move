@@ -582,6 +582,12 @@ public:
 			client->sendUpdateCreatureIcons(creature);
 		}
 	}
+	void sendFakeMoveState(const Creature* creature)
+	{
+		if (client) {
+			client->sendFakeMoveState(creature);
+		}
+	}
 
 	void sendChannelMessage(const std::string& author, const std::string& text, SpeakClasses type, uint16_t channel)
 	{

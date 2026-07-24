@@ -21,6 +21,7 @@
  */
 
 #include "luavaluecasts_client.h"
+#include "easing.h"
 #include <framework/luaengine/luainterface.h>
 
 int push_luavalue(const Outfit& outfit)
@@ -343,6 +344,57 @@ bool luavalue_cast(int index, UnjustifiedPoints& unjustifiedPoints)
         unjustifiedPoints.killsMonthRemaining = g_lua.popInteger();
         g_lua.getField("skullTime", index);
         unjustifiedPoints.skullTime = g_lua.popInteger();
+        return true;
+    }
+    return false;
+}
+
+uint32 getFakeMoveDuration()
+{
+    return static_cast<uint32>(std::clamp<long>(g_lua.popInteger(), 0, UINT16_MAX));
+}
+
+bool luavalue_cast(int index, FakeMoveSnapshot& snapshot)
+{
+    if(g_lua.isTable(index)) {
+        snapshot = FakeMoveSnapshot();
+
+        g_lua.getField("x", index);
+        snapshot.offset.x = g_lua.popInteger();
+
+        g_lua.getField("y", index);
+        snapshot.offset.y = g_lua.popInteger();
+
+        g_lua.getField("startDuration", index);
+        snapshot.startDuration = getFakeMoveDuration();
+
+        g_lua.getField("holdDuration", index);
+        snapshot.holdDuration = getFakeMoveDuration();
+
+        g_lua.getField("endDuration", index);
+        snapshot.endDuration = getFakeMoveDuration();
+
+        g_lua.getField("xStartEquation", index);
+        snapshot.xStartEasing = Easing::fromString(g_lua.popString());
+
+        g_lua.getField("yStartEquation", index);
+        snapshot.yStartEasing = Easing::fromString(g_lua.popString());
+
+        g_lua.getField("xEndEquation", index);
+        snapshot.xEndEasing = Easing::fromString(g_lua.popString());
+
+        g_lua.getField("yEndEquation", index);
+        snapshot.yEndEasing = Easing::fromString(g_lua.popString());
+
+        g_lua.getField("keepOnTop", index);
+        snapshot.keepOnTop = g_lua.popBoolean();
+
+        g_lua.getField("denyOverride", index);
+        if(g_lua.isBoolean())
+            snapshot.denyOverride = g_lua.popBoolean();
+        else
+            g_lua.pop();
+
         return true;
     }
     return false;

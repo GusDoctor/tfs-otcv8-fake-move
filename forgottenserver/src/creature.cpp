@@ -7,6 +7,7 @@
 
 #include "combat.h"
 #include "configmanager.h"
+#include "easing.h"
 #include "events.h"
 #include "game.h"
 #include "monster.h"
@@ -1697,4 +1698,204 @@ std::optional<int32_t> Creature::getStorageValue(uint32_t key) const
 		return std::nullopt;
 	}
 	return std::make_optional(it->second);
+}
+
+bool Creature::fakeMove(const FakeMoveSnapshot& snapshot)
+{
+	constexpr int16_t maxOffset = 2048;
+
+	const uint64_t now = static_cast<uint64_t>(OTSYS_TIME());
+	const FakeMovePoint currentOffset = updateFakeMoveState(now);
+
+	if (m_fakeMove.active && m_fakeMove.snapshot.denyOverride) {
+		return false;
+	}
+
+	FakeMoveSnapshot clampedSnapshot = snapshot;
+	clampedSnapshot.x = std::clamp<int16_t>(clampedSnapshot.x, -maxOffset, maxOffset);
+	clampedSnapshot.y = std::clamp<int16_t>(clampedSnapshot.y, -maxOffset, maxOffset);
+	clampedSnapshot.startDuration = std::min<uint16_t>(clampedSnapshot.startDuration, UINT16_MAX);
+	clampedSnapshot.holdDuration  = std::min<uint16_t>(clampedSnapshot.holdDuration, UINT16_MAX);
+	clampedSnapshot.endDuration   = std::min<uint16_t>(clampedSnapshot.endDuration, UINT16_MAX);
+	clampedSnapshot.xStartEasing  = Easing::validate(clampedSnapshot.xStartEasing);
+	clampedSnapshot.yStartEasing  = Easing::validate(clampedSnapshot.yStartEasing);
+	clampedSnapshot.xEndEasing    = Easing::validate(clampedSnapshot.xEndEasing);
+	clampedSnapshot.yEndEasing    = Easing::validate(clampedSnapshot.yEndEasing);
+
+	m_fakeMove.active = true;
+	m_fakeMove.sequenceId++;
+
+	m_fakeMove.snapshot = clampedSnapshot;
+	m_fakeMove.phase = FakeMovePhase::MovingToPeak;
+	m_fakeMove.phaseStartTime = now;
+	m_fakeMove.startOffset = currentOffset;
+
+	m_fakeMove.returnStartOffset = {static_cast<double>(clampedSnapshot.x), static_cast<double>(clampedSnapshot.y)};
+
+	sendFakeMoveToSpectators();
+	return true;
+}
+
+void Creature::sendFakeMoveToSpectators()
+{
+	SpectatorVec spectators;
+
+	g_game.map.getSpectators(spectators, position, true, true);
+	for (Creature* spectator : spectators) {
+		assert(dynamic_cast<Player*>(spectator) != nullptr);
+		static_cast<Player*>(spectator)->sendFakeMoveState(this);
+	}
+}
+
+void Creature::cancelFakeMove()
+{
+	const uint64_t now = static_cast<uint64_t>(OTSYS_TIME());
+	const FakeMovePoint currentOffset = updateFakeMoveState(now);
+
+	if (!m_fakeMove.active || m_fakeMove.phase == FakeMovePhase::Returning) {
+		return;
+	}
+
+	m_fakeMove.phase = FakeMovePhase::Returning;
+	m_fakeMove.phaseStartTime = now;
+	m_fakeMove.returnStartOffset = currentOffset;
+	m_fakeMove.snapshot.keepOnTop = false;
+	if (m_fakeMove.snapshot.endDuration == 0) {
+		m_fakeMove.snapshot.endDuration = 200;
+	}
+
+	m_fakeMove.sequenceId++;
+	sendFakeMoveToSpectators();
+}
+
+bool Creature::hasFakeMove()
+{
+	updateFakeMoveState(static_cast<uint64_t>(OTSYS_TIME()));
+	return m_fakeMove.active;
+}
+
+bool Creature::getFakeMoveSyncData(FakeMoveSyncData& data) const
+{
+    const uint64_t now = static_cast<uint64_t>(OTSYS_TIME());
+    updateFakeMoveState(now);
+
+    if (!m_fakeMove.active) {
+        return false;
+    }
+
+    const uint64_t phaseElapsed = now - m_fakeMove.phaseStartTime;
+    const uint64_t safePhaseElapsed = std::min<uint64_t>(phaseElapsed, UINT32_MAX);
+
+    data.sequenceId = m_fakeMove.sequenceId;
+    data.phase = m_fakeMove.phase;
+    data.phaseElapsed = static_cast<uint32_t>(safePhaseElapsed);
+
+    data.startOffset = m_fakeMove.startOffset;
+    data.peakOffset = {
+        static_cast<double>(m_fakeMove.snapshot.x),
+        static_cast<double>(m_fakeMove.snapshot.y),
+    };
+
+    data.returnStartOffset = m_fakeMove.returnStartOffset;
+    data.snapshot = m_fakeMove.snapshot;
+
+    return true;
+}
+
+void Creature::clearFakeMove() const
+{
+	const uint32_t sequenceId = m_fakeMove.sequenceId;
+	m_fakeMove = FakeMoveState();
+	m_fakeMove.sequenceId = sequenceId;
+}
+
+FakeMovePoint Creature::updateFakeMoveState(uint64_t now) const
+{
+	if (!m_fakeMove.active) {
+		return {};
+	}
+
+	while (m_fakeMove.active) {
+		const uint64_t elapsed = now - m_fakeMove.phaseStartTime;
+		const FakeMoveSnapshot& snapshot = m_fakeMove.snapshot;
+
+		switch (m_fakeMove.phase) {
+			case FakeMovePhase::MovingToPeak: {
+				const uint16_t duration = snapshot.startDuration;
+				const bool movementFinished = duration == 0 || elapsed >= duration;
+
+				if (movementFinished) {
+					m_fakeMove.phaseStartTime += duration;
+					m_fakeMove.returnStartOffset = {
+						static_cast<double>(snapshot.x),
+						static_cast<double>(snapshot.y),
+					};
+
+					const bool shouldHold = snapshot.keepOnTop && snapshot.holdDuration > 0;
+					m_fakeMove.phase = shouldHold ? FakeMovePhase::Holding : FakeMovePhase::Returning;
+					break;
+				}
+
+				const double progress = elapsed / static_cast<double>(duration);
+
+				const double xProgress = Easing::calculate(snapshot.xStartEasing, progress);
+				const double yProgress = Easing::calculate(snapshot.yStartEasing, progress);
+
+				const double startX = m_fakeMove.startOffset.x;
+				const double startY = m_fakeMove.startOffset.y;
+
+				const double offsetX = startX + (snapshot.x - startX) * xProgress;
+				const double offsetY = startY + (snapshot.y - startY) * yProgress;
+
+				return {offsetX, offsetY};
+			}
+
+			case FakeMovePhase::Holding: {
+				const uint16_t duration = snapshot.holdDuration;
+
+				if (elapsed < duration) {
+					return {
+						static_cast<double>(snapshot.x),
+						static_cast<double>(snapshot.y),
+					};
+				}
+
+				m_fakeMove.phaseStartTime += duration;
+				m_fakeMove.returnStartOffset = {
+					static_cast<double>(snapshot.x),
+					static_cast<double>(snapshot.y),
+				};
+				
+				m_fakeMove.phase = FakeMovePhase::Returning;
+				break;
+			}
+
+			case FakeMovePhase::Returning: {
+				const uint16_t duration = snapshot.endDuration;
+				const bool movementFinished = duration == 0 || elapsed >= duration;
+
+				if (movementFinished) {
+					clearFakeMove();
+					return {};
+				}
+
+				const double progress = elapsed / static_cast<double>(duration);
+
+				const double xProgress = Easing::calculate(snapshot.xEndEasing, progress);
+				const double yProgress = Easing::calculate(snapshot.yEndEasing, progress);
+
+				const double offsetX = m_fakeMove.returnStartOffset.x * (1.0 - xProgress);
+				const double offsetY = m_fakeMove.returnStartOffset.y * (1.0 - yProgress);
+
+				return {offsetX, offsetY};
+			}
+
+			case FakeMovePhase::Inactive:
+			default:
+				clearFakeMove();
+				return {};
+		}
+	}
+
+	return {};
 }

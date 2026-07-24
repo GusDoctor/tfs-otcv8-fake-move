@@ -17,6 +17,8 @@ set(client_SOURCES ${client_SOURCES}
     ${CMAKE_CURRENT_LIST_DIR}/container.h
     ${CMAKE_CURRENT_LIST_DIR}/creature.cpp
     ${CMAKE_CURRENT_LIST_DIR}/creature.h
+    ${CMAKE_CURRENT_LIST_DIR}/easing.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/easing.h
     ${CMAKE_CURRENT_LIST_DIR}/declarations.h
     ${CMAKE_CURRENT_LIST_DIR}/effect.cpp
     ${CMAKE_CURRENT_LIST_DIR}/effect.h

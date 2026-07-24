@@ -34,6 +34,38 @@
 #include <framework/graphics/cachedtext.h>
 #include <framework/ui/uiwidget.h>
 
+struct FakeMoveSnapshot {
+    Point offset;
+    uint32 startDuration = 0;
+    uint32 holdDuration = 0;
+    uint32 endDuration = 200;
+    Otc::FakeMoveEasing xStartEasing = Otc::FakeMoveEasing::Linear;
+    Otc::FakeMoveEasing yStartEasing = Otc::FakeMoveEasing::Linear;
+    Otc::FakeMoveEasing xEndEasing   = Otc::FakeMoveEasing::Linear;
+    Otc::FakeMoveEasing yEndEasing   = Otc::FakeMoveEasing::Linear;
+    bool keepOnTop = false;
+    bool denyOverride = false;
+};
+
+struct FakeMoveSyncData {
+    uint32 sequenceId = 0;
+    Otc::FakeMovePhase phase = Otc::FakeMovePhase::Inactive;
+    uint32 phaseElapsed = 0;
+    PointF startOffset;
+    PointF peakOffset;
+    PointF returnStartOffset;
+    FakeMoveSnapshot snapshot;
+};
+
+struct FakeMoveState {
+    FakeMoveSnapshot snapshot;
+    PointF startOffset;
+    PointF returnStartOffset;
+    ticks_t phaseStart = 0;
+    Otc::FakeMovePhase phase = Otc::FakeMovePhase::Inactive;
+    bool active = false;
+};
+
  // @bindclass
 class Creature : public Thing
 {
@@ -143,6 +175,12 @@ public:
     virtual void stopWalk();
     void allowAppearWalk(uint16_t stepSpeed) { m_allowAppearWalk = true; m_stepDuration = stepSpeed; }
 
+    bool fakeMove(const FakeMoveSnapshot& snapshot);
+    void syncFakeMove(const FakeMoveSyncData& data);
+    void cancelFakeMove();
+    Point getFakeMoveOffset();
+    bool hasFakeMove();
+
     bool isWalking() { return m_walking; }
     bool isRemoved() { return m_removed; }
     bool isInvisible() { return m_outfit.getCategory() == ThingCategoryEffect && m_outfit.getAuxId() == 13; }
@@ -197,6 +235,15 @@ public:
     uint8 getProgressBarPercent() { return m_progressBarPercent; }
     void setProgressBar(uint32 duration, bool ltr);
     void updateProgressBar(uint32 duration, bool ltr);
+
+private:
+    PointF updateFakeMoveState(ticks_t now);
+    void startFakeMoveReturn(const PointF& currentOffset, ticks_t now);
+    void clearFakeMove();
+
+    FakeMoveState m_fakeMove;
+    uint32 m_fakeMoveSequenceId = 0;
+    bool m_hasFakeMoveSequence = false;
 
 protected:
     virtual void updateWalkAnimation(uint8 totalPixelsWalked);
